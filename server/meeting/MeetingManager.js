@@ -404,7 +404,10 @@ ${historyText}
     try {
       const agent = AgentFactory.createAgent(agentConfig.role, {
         provider: agentConfig.provider || 'deepseek',
-        name: agentConfig.name || null
+        name: agentConfig.name || null,
+        customPrompt: agentConfig.customPrompt || null,
+        roleName: agentConfig.roleName || null,
+        roleDescription: agentConfig.roleDescription || null
       });
 
       meeting.agents.push(agent);

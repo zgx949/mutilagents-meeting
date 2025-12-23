@@ -1,6 +1,7 @@
 import { ChatOpenAI } from '@langchain/openai';
 import { ChatAnthropic } from '@langchain/anthropic';
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
+import { BaseAgent } from './BaseAgent.js';
 import { TechnicalExpert } from './roles/TechnicalExpert.js';
 import { BusinessExpert } from './roles/BusinessExpert.js';
 import { Opponent } from './roles/Opponent.js';
@@ -105,7 +106,9 @@ export class AgentFactory {
       provider = 'openai',
       model = null,
       name = null,
-      customPrompt = null
+      customPrompt = null,
+      roleName = null, // 自定义角色的显示名称
+      roleDescription = null // 自定义角色的描述
     } = config;
 
     const llm = this.createLLM(provider, model);
@@ -122,7 +125,17 @@ export class AgentFactory {
       case 'risk':
         return new RiskOfficer(llm, { name, customPrompt });
       default:
-        throw new Error(`Unknown role: ${role}`);
+        // 支持自定义角色：使用 BaseAgent 和 customPrompt
+        if (customPrompt) {
+          const { BaseAgent } = require('./BaseAgent.js');
+          return new BaseAgent(llm, { 
+            name: name || roleName || role, 
+            role, 
+            customPrompt 
+          });
+        } else {
+          throw new Error(`Unknown role: ${role}. 自定义角色需要提供 customPrompt。`);
+        }
     }
   }
 

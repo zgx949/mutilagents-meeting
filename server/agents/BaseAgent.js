@@ -114,22 +114,45 @@ ${historyText}
           
           if (typeof chunk === 'string') {
             chunkContent = chunk;
-          } else if (chunk.content) {
-            if (typeof chunk.content === 'string') {
-              chunkContent = chunk.content;
-            } else if (Array.isArray(chunk.content)) {
-              chunkContent = chunk.content.map(c => typeof c === 'string' ? c : c?.text || '').join('');
-            } else if (chunk.content.text) {
-              chunkContent = chunk.content.text;
+          } else if (chunk && typeof chunk === 'object') {
+            // 优先尝试获取content属性
+            if (chunk.content !== undefined) {
+              if (typeof chunk.content === 'string') {
+                chunkContent = chunk.content;
+              } else if (Array.isArray(chunk.content)) {
+                // content是数组，提取所有文本
+                chunkContent = chunk.content.map(c => {
+                  if (typeof c === 'string') return c;
+                  if (c && typeof c === 'object') {
+                    // 可能是文本块对象
+                    return c.text || c.content || '';
+                  }
+                  return '';
+                }).filter(c => c).join('');
+              } else if (chunk.content && typeof chunk.content === 'object') {
+                // content是对象，尝试提取text属性
+                chunkContent = chunk.content.text || chunk.content.content || '';
+              }
+            } else if (chunk.text !== undefined) {
+              // 直接有text属性
+              chunkContent = typeof chunk.text === 'string' ? chunk.text : '';
+            } else if (chunk.lc_kwargs && chunk.lc_kwargs.content) {
+              // LangChain内部结构
+              const content = chunk.lc_kwargs.content;
+              if (typeof content === 'string') {
+                chunkContent = content;
+              } else if (Array.isArray(content)) {
+                chunkContent = content.map(c => typeof c === 'string' ? c : (c?.text || '')).join('');
+              }
             }
-          } else if (chunk.text) {
-            chunkContent = chunk.text;
-          } else {
-            // 尝试直接访问可能的属性
-            chunkContent = chunk.toString() || '';
+            
+            // 如果仍然没有内容，跳过这个chunk（不要使用toString()）
+            if (!chunkContent) {
+              continue;
+            }
           }
           
-          if (chunkContent && chunkContent.trim()) {
+          if (chunkContent && typeof chunkContent === 'string' && chunkContent.trim()) {
             fullContent += chunkContent;
             // 调用回调函数发送数据块（onChunk 可能是 async）
             if (onChunk) {

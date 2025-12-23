@@ -1,7 +1,20 @@
 <template>
   <div class="ai-council-app">
+    <!-- 侧边栏切换按钮 -->
+    <button 
+      v-if="currentMeeting"
+      class="sidebar-toggle"
+      @click="sidebarCollapsed = !sidebarCollapsed"
+      :class="{ 'collapsed': sidebarCollapsed }"
+    >
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
+        <path v-if="sidebarCollapsed" d="M6 4l8 6-8 6V4z"/>
+        <path v-else d="M14 4l-8 6 8 6V4z"/>
+      </svg>
+    </button>
+    
     <!-- 左侧边栏 -->
-    <aside class="sidebar" v-if="currentMeeting">
+    <aside class="sidebar" v-if="currentMeeting" :class="{ 'collapsed': sidebarCollapsed }">
       <!-- Logo和标题 -->
       <div class="sidebar-header">
         <div class="logo">
@@ -11,63 +24,48 @@
             <circle cx="22" cy="20" r="4" fill="#60a5fa"/>
           </svg>
         </div>
-        <h1 class="app-title">AI Council</h1>
-        <p class="app-tagline">Orchestrate your intelligent workforce</p>
-      </div>
-
-      <!-- 会议模板选择 -->
-      <div class="sidebar-section">
-        <h3 class="section-title">SELECT MEETING TEMPLATE</h3>
-        <div class="template-list">
-          <div 
-            v-for="template in meetingTemplates" 
-            :key="template.id"
-            class="template-item"
-            @click="applyTemplate(template)"
-          >
-            <span class="template-icon">{{ template.icon }}</span>
-            <div class="template-info">
-              <div class="template-name">{{ template.name }}</div>
-              <div class="template-desc">{{ template.description }}</div>
-            </div>
-          </div>
-        </div>
+        <h1 class="app-title">AI 会议</h1>
+        <p class="app-tagline">智能体协作讨论平台</p>
       </div>
 
       <!-- 会议主题 -->
       <div class="sidebar-section">
-        <h3 class="section-title">MEETING TOPIC</h3>
+        <h3 class="section-title">会议主题</h3>
         <div class="topic-display">
-          <div class="topic-text">{{ currentMeeting.topic || 'No topic set' }}</div>
+          <div class="topic-text">{{ currentMeeting.topic || '未设置主题' }}</div>
           <div class="topic-status" v-if="meetingStatus.status === 'running'">
             <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
               <path d="M6 0L7.5 4.5L12 6L7.5 7.5L6 12L4.5 7.5L0 6L4.5 4.5L6 0Z"/>
             </svg>
-            Topic locked during session.
+            会议进行中，主题已锁定
           </div>
         </div>
       </div>
 
       <!-- 会议记录器 -->
       <div class="sidebar-section">
-        <h3 class="section-title">MEETING RECORDER</h3>
+        <h3 class="section-title">会议记录</h3>
         <div class="recorder-section">
           <button 
             @click="generateConclusion" 
             class="btn-summarize"
             :disabled="loading || meetingStatus.status !== 'running'"
           >
-            Summarize
+            生成总结
           </button>
           <div class="recorder-status">
-            {{ conclusion ? 'Minutes available' : 'No minutes taken yet.' }}
+            {{ conclusion ? '已有会议纪要' : '尚未生成会议纪要' }}
+          </div>
+          <div v-if="conclusion" class="conclusion-display">
+            <div class="conclusion-title">会议纪要：</div>
+            <div class="conclusion-content" v-html="renderMarkdown(conclusion)"></div>
           </div>
         </div>
       </div>
 
       <!-- 参与者 -->
       <div class="sidebar-section">
-        <h3 class="section-title">PARTICIPANTS</h3>
+        <h3 class="section-title">参与者</h3>
         <div class="participants-list">
           <div 
             v-for="(agent, index) in meetingStatus.agents" 
@@ -86,29 +84,24 @@
           </div>
         </div>
         <button class="btn-add" @click="showAddParticipant = true">
-          + Add
+          + 添加
         </button>
         <button class="btn-clear" @click="clearTranscript">
-          Clear Transcript
+          清空记录
         </button>
       </div>
     </aside>
 
     <!-- 主内容区 -->
-    <main class="main-content" v-if="currentMeeting">
+    <main class="main-content" v-if="currentMeeting" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
       <!-- 顶部栏 -->
       <div class="main-header">
         <h2 class="meeting-topic-header">{{ currentMeeting.topic }}</h2>
         <div class="header-info">
-          <span class="message-count">Messages: {{ history.length }}</span>
-          <button 
-            v-if="meetingStatus.status === 'created'" 
-            @click="startMeeting" 
-            class="btn-start"
-            :disabled="loading"
-          >
-            Start Meeting
-          </button>
+          <span class="message-count">消息数: {{ history.length }}</span>
+          <span class="meeting-status" :class="meetingStatus.status">
+            {{ getStatusText(meetingStatus.status) }}
+          </span>
         </div>
       </div>
 
@@ -118,15 +111,24 @@
           v-for="(item, index) in history" 
           :key="`history-${index}-${item.timestamp}`"
           class="message-item"
-          :class="item.type"
+          :class="[item.type, { 'message-user': item.role === 'chairman' || item.type === 'intervention' }]"
         >
-          <div class="message-avatar">{{ getMessageInitials(item) }}</div>
-          <div class="message-content">
+          <div v-if="item.role !== 'chairman' && item.type !== 'intervention'" class="message-avatar">
+            {{ getMessageInitials(item) }}
+          </div>
+          <div class="message-content" :class="{ 'message-content-user': item.role === 'chairman' || item.type === 'intervention' }">
             <div class="message-header">
-              <span class="message-author">{{ item.agent || item.role || 'System' }}</span>
+              <span class="message-author">{{ item.agent || item.role || '系统' }}</span>
               <span class="message-time">{{ formatTime(item.timestamp) }}</span>
             </div>
-            <div class="message-text">{{ item.content }}</div>
+            <div 
+              class="message-text" 
+              v-html="renderMarkdown(item.content)"
+            ></div>
+          </div>
+          <!-- 用户消息：头像在右边 -->
+          <div v-if="item.role === 'chairman' || item.type === 'intervention'" class="message-avatar message-avatar-user">
+            {{ getMessageInitials(item) }}
           </div>
         </div>
 
@@ -142,24 +144,28 @@
               <span class="message-time">{{ formatTime(currentStreamingMessage.timestamp) }}</span>
             </div>
             <div class="message-text streaming-text">
-              {{ currentStreamingMessage.content }}<span class="cursor-blink">|</span>
+              <span v-html="renderMarkdown(currentStreamingMessage.content)"></span>
+              <span class="cursor-blink">|</span>
             </div>
           </div>
         </div>
 
         <div v-if="history.length === 0 && !currentStreamingMessage" class="empty-chat">
-          <p>会议尚未开始，点击"Start Meeting"开始讨论</p>
+          <p>会议即将开始，智能体正在准备发言...</p>
         </div>
       </div>
 
       <!-- 输入区域 -->
       <div class="input-section">
-        <div class="input-wrapper">
+        <div class="input-wrapper" ref="inputWrapper">
           <input 
+            ref="chatInput"
             v-model="interventionText" 
-            @keyup.enter="addIntervention"
+            @keyup="handleInputKeyup"
+            @keydown="handleInputKeydown"
+            @input="handleInputChange"
             type="text" 
-            placeholder="Type here to intervene as Chairman..."
+            placeholder="输入消息，使用 @ 提及智能体..."
             class="chat-input"
             :disabled="meetingStatus.status !== 'running'"
           />
@@ -167,7 +173,7 @@
             @click="addIntervention" 
             class="btn-mic"
             :disabled="!interventionText.trim() || loading || meetingStatus.status !== 'running'"
-            title="Send message"
+            title="发送消息"
           >
             <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
               <path d="M10 2C8.9 2 8 2.9 8 4V10C8 11.1 8.9 12 10 12S12 11.1 12 10V4C12 2.9 11.1 2 10 2ZM16 9V10C16 13.3 13.3 16 10 16S4 13.3 4 10V9H2V10C2 14.4 5.6 18 10 18S18 14.4 18 10V9H16Z"/>
@@ -175,38 +181,109 @@
           </button>
         </div>
 
-        <!-- CALL ON SPEAKER -->
-        <div class="speakers-section">
-          <h4 class="speakers-title">CALL ON SPEAKER</h4>
-          <div class="speakers-list">
-            <div 
+        <!-- @ 提及列表 -->
+        <div 
+          v-if="showMentionList && filteredMentionAgents.length > 0" 
+          class="mention-list"
+          :style="{ top: mentionListPosition.top + 'px', left: mentionListPosition.left + 'px' }"
+        >
+          <div 
+            v-for="(agent, index) in filteredMentionAgents" 
+            :key="agent.name"
+            class="mention-item"
+            :class="{ active: mentionListIndex === index }"
+            @click="selectMentionAgent(agent)"
+            @mouseenter="mentionListIndex = index"
+          >
+            <div class="mention-avatar">{{ getAgentInitials(agent.name) }}</div>
+            <div class="mention-info">
+              <div class="mention-name">{{ agent.name }}</div>
+              <div class="mention-role">{{ getRoleDescription(agent.role) }}</div>
+            </div>
+          </div>
+        </div>
+        
+        <!-- 智能体快速发言按钮 -->
+        <div v-if="meetingStatus.agents && meetingStatus.agents.length > 0" class="agents-quick-actions">
+          <div class="agents-quick-title">快速发言：</div>
+          <div class="agents-quick-list">
+            <button
               v-for="(agent, index) in meetingStatus.agents" 
               :key="agent.name"
-              class="speaker-item"
+              class="agent-quick-btn"
               :class="{ 
                 active: speakingAgentIndex === index,
                 disabled: loading && speakingAgentIndex !== index
               }"
               @click="speakByAgent(index)"
+              :disabled="loading || meetingStatus.status !== 'running'"
             >
-              <div class="speaker-avatar">{{ getAgentInitials(agent.name) }}</div>
-              <div class="speaker-info">
-                <div class="speaker-name">{{ agent.name }}</div>
-                <div class="speaker-tag" :class="agent.role">
-                  {{ getRoleTag(agent.role) }}
+              <div class="agent-quick-avatar">{{ getAgentInitials(agent.name) }}</div>
+              <span class="agent-quick-name">{{ agent.name }}</span>
+            </button>
                 </div>
               </div>
-              <div v-if="speakingAgentIndex === index" class="speaking-indicator">
-                <span class="pulse-dot"></span>
               </div>
-            </div>
-            <button class="btn-add-speaker" @click="showAddParticipant = true">
-              + Add New
-            </button>
+    </main>
+
+    <!-- 创建自定义角色对话框 -->
+    <div v-if="showCreateCustomRole" class="modal-overlay" @click="showCreateCustomRole = false">
+      <div class="modal-content" @click.stop>
+        <div class="modal-header">
+          <h3>创建自定义角色</h3>
+          <button class="modal-close" @click="showCreateCustomRole = false">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group">
+            <label>角色标识（英文，用于内部标识）</label>
+            <input 
+              v-model="customRoleForm.role" 
+              type="text" 
+              placeholder="例如：designer, analyst"
+              class="form-input"
+            />
+          </div>
+          <div class="form-group">
+            <label>角色名称（中文显示名称）</label>
+            <input 
+              v-model="customRoleForm.name" 
+              type="text" 
+              placeholder="例如：设计师、分析师"
+              class="form-input"
+            />
+          </div>
+          <div class="form-group">
+            <label>角色描述</label>
+            <input 
+              v-model="customRoleForm.description" 
+              type="text" 
+              placeholder="简短描述这个角色的职责"
+              class="form-input"
+            />
+          </div>
+          <div class="form-group">
+            <label>角色提示词（必填）</label>
+            <textarea 
+              v-model="customRoleForm.prompt" 
+              rows="6"
+              placeholder="描述这个角色的特点、职责、发言风格等..."
+              class="form-input"
+            ></textarea>
+            <small class="form-hint">提示词将决定智能体的行为和发言风格</small>
           </div>
         </div>
+        <div class="modal-footer">
+          <button class="btn-cancel" @click="showCreateCustomRole = false">取消</button>
+          <button 
+            class="btn-confirm" 
+            @click="createCustomRole"
+            :disabled="!customRoleForm.role || !customRoleForm.name || !customRoleForm.prompt"
+          >
+            创建
+          </button>
+        </div>
       </div>
-    </main>
+    </div>
 
     <!-- 添加智能体对话框 -->
     <div v-if="showAddParticipant" class="modal-overlay" @click="showAddParticipant = false">
@@ -217,18 +294,40 @@
         </div>
         <div class="modal-body">
           <div class="form-group">
-            <label>智能体角色</label>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+              <label>智能体角色</label>
+              <button 
+                type="button"
+                class="btn-create-role"
+                @click="showCreateCustomRole = true"
+              >
+                + 创建自定义角色
+              </button>
+            </div>
             <select v-model="newAgentForm.role" class="form-select">
               <option value="">请选择角色</option>
-              <option 
-                v-for="role in availableRoles" 
-                :key="role.role"
-                :value="role.role"
-                :disabled="isRoleAlreadyAdded(role.role)"
-              >
-                {{ role.name }} - {{ role.description }}
-                <span v-if="isRoleAlreadyAdded(role.role)"> (已添加)</span>
-              </option>
+              <optgroup label="预设角色">
+                <option 
+                  v-for="role in availableRoles.filter(r => !r.isCustom)" 
+                  :key="role.role"
+                  :value="role.role"
+                  :disabled="isRoleAlreadyAdded(role.role)"
+                >
+                  {{ role.name }} - {{ role.description }}
+                  <span v-if="isRoleAlreadyAdded(role.role)"> (已添加)</span>
+                </option>
+              </optgroup>
+              <optgroup v-if="availableRoles.filter(r => r.isCustom).length > 0" label="自定义角色">
+                <option 
+                  v-for="role in availableRoles.filter(r => r.isCustom)" 
+                  :key="role.role"
+                  :value="role.role"
+                  :disabled="isRoleAlreadyAdded(role.role)"
+                >
+                  {{ role.name }} - {{ role.description }}
+                  <span v-if="isRoleAlreadyAdded(role.role)"> (已添加)</span>
+                </option>
+              </optgroup>
             </select>
           </div>
           <div class="form-group">
@@ -261,40 +360,60 @@
             :disabled="!newAgentForm.role || loading"
           >
             {{ loading ? '添加中...' : '添加' }}
-          </button>
+            </button>
+          </div>
         </div>
       </div>
-    </div>
 
     <!-- 创建会议界面 -->
     <div class="create-meeting-view" v-if="!currentMeeting">
       <div class="create-container">
         <div class="create-header">
-          <h1>AI Council</h1>
-          <p>Create a new meeting</p>
+          <h1>AI 会议</h1>
+          <p>创建新会议</p>
         </div>
+        
+        <!-- 会议模板选择（在创建界面也显示） -->
+        <div class="template-section">
+          <h3 class="section-title">选择会议模板</h3>
+          <div class="template-list">
+            <div 
+              v-for="template in meetingTemplates" 
+              :key="template.id"
+              class="template-item"
+              @click="applyTemplate(template)"
+            >
+              <span class="template-icon">{{ template.icon }}</span>
+              <div class="template-info">
+                <div class="template-name">{{ template.name }}</div>
+                <div class="template-desc">{{ template.description }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        
         <form @submit.prevent="createMeeting" class="create-form">
           <div class="form-group">
-            <label>Meeting Topic</label>
+            <label>会议主题</label>
             <input 
               v-model="meetingForm.topic" 
               type="text" 
-              placeholder="e.g., How can we improve team productivity by 20%?"
+              placeholder="例如：如何将团队效率提升 20%？"
               required
             />
           </div>
           
           <div class="form-group">
-            <label>Agenda (one per line)</label>
+            <label>会议议程（每行一个）</label>
             <textarea 
               v-model="meetingForm.agendaText" 
               rows="4"
-              placeholder="1. Discuss current challenges&#10;2. Brainstorm solutions&#10;3. Evaluate options"
+              placeholder="1. 讨论当前挑战&#10;2. 头脑风暴解决方案&#10;3. 评估选项"
             ></textarea>
           </div>
 
           <div class="form-group">
-            <label>Participants</label>
+            <label>参与者</label>
             <div class="agents-selection">
               <div 
                 v-for="agent in availableAgents" 
@@ -330,7 +449,7 @@
           </div>
 
           <button type="submit" class="btn-create" :disabled="loading">
-            {{ loading ? 'Creating...' : 'Create Meeting' }}
+            {{ loading ? '创建中...' : '创建会议' }}
           </button>
         </form>
       </div>
@@ -339,7 +458,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, nextTick, watch, computed } from 'vue'
+import { marked } from 'marked'
 
 const API_BASE = '/api/meeting'
 
@@ -347,8 +467,15 @@ const loading = ref(false)
 const currentMeeting = ref(null)
 const meetingStatus = ref({})
 const history = ref([])
+const sidebarCollapsed = ref(false)
 const conclusion = ref('')
 const currentSpeaker = ref('')
+const generatingConclusion = ref(false)
+const speechSynthesis = ref(null)
+const currentUtterance = ref(null)
+const speechQueue = ref([])
+const isSpeaking = ref(false)
+const accumulatedText = ref('') // 用于累积流式文本进行语音播报
 const interventionText = ref('')
 const speakingAgentIndex = ref(-1)
 const currentStreamingMessage = ref(null)
@@ -356,13 +483,31 @@ const eventSource = ref(null)
 const ws = ref(null)
 let wsConnectionPromise = null // WebSocket 连接 Promise，避免重复连接
 const showAddParticipant = ref(false)
+const showCreateCustomRole = ref(false)
 const chatContainer = ref(null)
 const availableRoles = ref([])
+const customRoles = ref([]) // 自定义角色列表
 const newAgentForm = reactive({
   role: '',
   name: '',
-  provider: 'deepseek'
+  provider: 'deepseek',
+  customPrompt: '',
+  roleName: '',
+  roleDescription: ''
 })
+const customRoleForm = reactive({
+  role: '', // 角色标识（英文，用于内部标识）
+  name: '', // 角色显示名称（中文）
+  description: '', // 角色描述
+  prompt: '' // 角色提示词
+})
+
+// @ 功能相关
+const showMentionList = ref(false)
+const mentionListPosition = ref({ top: 0, left: 0 })
+const mentionListIndex = ref(0)
+const mentionSearchText = ref('')
+const mentionStartPos = ref(-1) // @ 符号在输入框中的位置
 
 const meetingForm = reactive({
   topic: '',
@@ -518,6 +663,8 @@ const createMeeting = async () => {
     if (data.success) {
       currentMeeting.value = data.meeting
       await loadMeetingStatus()
+      // 自动开始会议
+      await startMeeting()
     } else {
       alert('创建会议失败: ' + data.error)
     }
@@ -613,10 +760,11 @@ const connectWebSocket = () => {
   // 如果是开发环境，替换端口
   if (host.includes(':5173')) {
     host = host.replace(':5173', ':3001')
-  } else if (!host.includes(':')) {
-    // 如果没有端口，添加默认端口
+  } else if (process.env.NODE_ENV === 'development' && !host.includes(':')) {
+    // 开发环境且没有端口，添加默认端口
     host = host + ':3001'
   }
+  // 生产环境使用相同的 host（nginx 会代理 WebSocket）
   const wsUrl = `${protocol}//${host}/ws`
   
   console.log('[Frontend] Connecting to WebSocket:', wsUrl)
@@ -686,35 +834,52 @@ const connectWebSocket = () => {
 
 const handleWebSocketMessage = (data) => {
   console.log('[Frontend] WebSocket message:', data.type)
-  
-  if (data.type === 'start') {
+            
+            if (data.type === 'start') {
     // 从 MeetingManager 的 start 事件中获取 agent 信息
     // 注意：start 事件应该在 nextTurnStream 内部发送
     const streamMessage = {
       agent: data.agent || 'Agent',
       role: data.role || 'agent',
-      content: '',
-      timestamp: new Date().toISOString(),
-      round: meetingStatus.value.currentRound,
-      isStreaming: true
-    }
-    currentStreamingMessage.value = streamMessage
-    speakingAgentIndex.value = data.agentIndex
-    scrollToBottom()
-  } else if (data.type === 'chunk') {
+                content: '',
+                timestamp: new Date().toISOString(),
+                round: meetingStatus.value.currentRound,
+                isStreaming: true
+              }
+              currentStreamingMessage.value = streamMessage
+              speakingAgentIndex.value = data.agentIndex
+              accumulatedText.value = '' // 重置累积文本
+              scrollToBottom()
+            } else if (data.type === 'chunk') {
     if (currentStreamingMessage.value && data.content) {
       currentStreamingMessage.value.content += data.content
       currentStreamingMessage.value = { ...currentStreamingMessage.value }
-      if (currentStreamingMessage.value.content.length % 20 === 0) {
-        scrollToBottom()
+      
+      // 累积文本用于语音播报
+      accumulatedText.value += data.content
+      
+      // 每累积一定长度就播报一次（边输出边播报）
+      if (accumulatedText.value.length >= 20 && !isSpeaking.value) {
+        speakText(accumulatedText.value)
+        accumulatedText.value = ''
       }
+      
+      if (currentStreamingMessage.value.content.length % 20 === 0) {
+                  scrollToBottom()
+                }
     } else if (!currentStreamingMessage.value) {
       console.warn('[Frontend] Received chunk but no streamMessage exists')
-    }
-  } else if (data.type === 'complete' || data.type === 'end') {
+              }
+            } else if (data.type === 'complete' || data.type === 'end') {
     if (currentStreamingMessage.value) {
       currentStreamingMessage.value.isStreaming = false
       if (currentStreamingMessage.value.content && currentStreamingMessage.value.content.trim()) {
+        // 播报剩余的累积文本
+        if (accumulatedText.value.trim()) {
+          speakText(accumulatedText.value)
+          accumulatedText.value = ''
+        }
+        
         // 检查是否已存在
         const messageId = currentStreamingMessage.value.timestamp + (currentStreamingMessage.value.agent || '')
         const exists = history.value.some(h => {
@@ -723,7 +888,7 @@ const handleWebSocketMessage = (data) => {
         })
         if (!exists) {
           history.value.push({ ...currentStreamingMessage.value })
-          scrollToBottom()
+              scrollToBottom()
         }
       }
       setTimeout(() => {
@@ -735,7 +900,7 @@ const handleWebSocketMessage = (data) => {
     } else {
       loading.value = false
     }
-  } else if (data.type === 'error') {
+            } else if (data.type === 'error') {
     alert('发言失败: ' + data.error)
     currentStreamingMessage.value = null
     speakingAgentIndex.value = -1
@@ -797,8 +962,26 @@ const speakByAgent = (agentIndex) => {
 const addIntervention = async () => {
   if (!interventionText.value.trim()) return
   
+  // 检查是否有 @ 提及，如果有，提取并发送给对应的智能体
+  const text = interventionText.value
+  const mentions = text.match(/@(\S+)/g) || []
+  const mentionedAgents = []
+  
+  if (mentions.length > 0 && meetingStatus.value.agents) {
+    mentions.forEach(mention => {
+      const agentName = mention.substring(1).trim()
+      const agent = meetingStatus.value.agents.find(a => 
+        a.name.includes(agentName) || agentName.includes(a.name)
+      )
+      if (agent) {
+        mentionedAgents.push(agent)
+      }
+    })
+  }
+  
   loading.value = true
   try {
+    // 先发送用户消息
     const response = await fetch(`${API_BASE}/${currentMeeting.value.id}/intervene`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -809,9 +992,27 @@ const addIntervention = async () => {
     })
     const data = await response.json()
     if (data.success) {
+      const userMessage = interventionText.value
       interventionText.value = ''
+      showMentionList.value = false
       await loadHistory()
       scrollToBottom()
+      
+      // 如果提到了智能体，等待用户消息加入上下文后，自动触发他们发言
+      if (mentionedAgents.length > 0) {
+        // 等待一小段时间确保消息已加入上下文
+        setTimeout(() => {
+          mentionedAgents.forEach((agent, idx) => {
+            const index = meetingStatus.value.agents.findIndex(a => a.name === agent.name)
+            if (index !== -1) {
+              // 依次触发，避免同时发言
+              setTimeout(() => {
+                speakByAgent(index)
+              }, idx * 2000) // 每个智能体间隔2秒
+            }
+          })
+        }, 500)
+      }
     } else {
       alert('发送失败: ' + data.error)
     }
@@ -824,7 +1025,20 @@ const addIntervention = async () => {
 }
 
 const generateConclusion = async () => {
+  generatingConclusion.value = true
   loading.value = true
+  
+  // 添加"正在生成摘要"的系统消息
+  const generatingMessage = {
+    type: 'system',
+    agent: '系统',
+    role: 'system',
+    content: '正在生成会议摘要，请稍候...',
+    timestamp: new Date().toISOString()
+  }
+  history.value.push(generatingMessage)
+  scrollToBottom()
+  
   try {
     const response = await fetch(`${API_BASE}/${currentMeeting.value.id}/conclude`, {
       method: 'POST'
@@ -832,17 +1046,94 @@ const generateConclusion = async () => {
     const data = await response.json()
     if (data.success) {
       conclusion.value = data.conclusion
+      
+      // 移除"正在生成"的消息
+      const index = history.value.findIndex(h => h.content === '正在生成会议摘要，请稍候...')
+      if (index !== -1) {
+        history.value.splice(index, 1)
+      }
+      
+      // 将结论添加到聊天框
+      const conclusionMessage = {
+        type: 'system',
+        agent: '系统',
+        role: 'system',
+        content: `## 会议摘要\n\n${data.conclusion}`,
+        timestamp: new Date().toISOString()
+      }
+      history.value.push(conclusionMessage)
+      scrollToBottom()
+      
       await loadMeetingStatus()
       await loadHistory()
     } else {
+      // 移除"正在生成"的消息
+      const index = history.value.findIndex(h => h.content === '正在生成会议摘要，请稍候...')
+      if (index !== -1) {
+        history.value.splice(index, 1)
+      }
       alert('生成结论失败: ' + data.error)
     }
   } catch (error) {
     console.error('Generate conclusion error:', error)
+    // 移除"正在生成"的消息
+    const index = history.value.findIndex(h => h.content === '正在生成会议摘要，请稍候...')
+    if (index !== -1) {
+      history.value.splice(index, 1)
+    }
     alert('生成结论失败: ' + error.message)
   } finally {
     loading.value = false
+    generatingConclusion.value = false
   }
+}
+
+// 语音播报功能
+const speakText = (text) => {
+  if (!text || !text.trim()) return
+  
+  // 检查浏览器是否支持语音合成
+  if (!('speechSynthesis' in window)) {
+    console.warn('浏览器不支持语音合成')
+    return
+  }
+  
+  // 停止当前播报
+  if (isSpeaking.value && currentUtterance.value) {
+    window.speechSynthesis.cancel()
+  }
+  
+  // 清理文本（移除markdown标记等）
+  const cleanText = text
+    .replace(/[#*_`\[\]()]/g, '') // 移除markdown标记
+    .replace(/\n+/g, ' ') // 换行符替换为空格
+    .trim()
+  
+  if (!cleanText) return
+  
+  const utterance = new SpeechSynthesisUtterance(cleanText)
+  utterance.lang = 'zh-CN'
+  utterance.rate = 1.0
+  utterance.pitch = 1.0
+  utterance.volume = 0.8
+  
+  utterance.onstart = () => {
+    isSpeaking.value = true
+    currentUtterance.value = utterance
+  }
+  
+  utterance.onend = () => {
+    isSpeaking.value = false
+    currentUtterance.value = null
+  }
+  
+  utterance.onerror = (error) => {
+    console.error('语音播报错误:', error)
+    isSpeaking.value = false
+    currentUtterance.value = null
+  }
+  
+  window.speechSynthesis.speak(utterance)
 }
 
 const loadHistory = async () => {
@@ -911,24 +1202,152 @@ const getMessageInitials = (message) => {
 
 const getRoleDescription = (role) => {
   const descriptions = {
-    'technical': 'You are a highly logical data-',
-    'business': 'You are a strategic business-',
-    'opponent': 'You are a critical skeptic-',
-    'innovator': 'You are a creative innovator-',
-    'risk': 'You are a cautious risk-'
+    'technical': '技术专家，专注于技术可行性和工程实现',
+    'business': '业务专家，分析商业价值和市场策略',
+    'opponent': '反对者，提出质疑和挑战观点',
+    'innovator': '创新者，提出创新想法和解决方案',
+    'risk': '风险官，识别和评估风险'
   }
-  return descriptions[role] || 'Agent'
+  return descriptions[role] || '智能体'
 }
 
 const getRoleTag = (role) => {
   const tags = {
-    'technical': 'FLASH',
-    'business': 'VERSATILE',
-    'opponent': 'REASONING',
-    'innovator': 'CREATIVE',
-    'risk': 'CAUTIOUS'
+    'technical': '技术',
+    'business': '业务',
+    'opponent': '质疑',
+    'innovator': '创新',
+    'risk': '风险'
   }
-  return tags[role] || 'AGENT'
+  return tags[role] || '智能体'
+}
+
+// Markdown 渲染
+const renderMarkdown = (text) => {
+  if (!text) return ''
+  try {
+    return marked.parse(text)
+  } catch (error) {
+    console.error('Markdown render error:', error)
+    return text
+  }
+}
+
+// 获取状态文本
+const getStatusText = (status) => {
+  const statusMap = {
+    'created': '已创建',
+    'running': '进行中',
+    'paused': '已暂停',
+    'concluded': '已结束'
+  }
+  return statusMap[status] || status
+}
+
+// @ 功能相关
+const chatInput = ref(null)
+const inputWrapper = ref(null)
+
+// 过滤后的提及智能体列表
+const filteredMentionAgents = computed(() => {
+  if (!meetingStatus.value.agents) return []
+  const agents = meetingStatus.value.agents
+  if (!mentionSearchText.value) return agents
+  return agents.filter(agent => 
+    agent.name.toLowerCase().includes(mentionSearchText.value.toLowerCase()) ||
+    getRoleDescription(agent.role).toLowerCase().includes(mentionSearchText.value.toLowerCase())
+  )
+})
+
+// 处理输入框变化
+const handleInputChange = (event) => {
+  const text = event.target.value
+  const cursorPos = event.target.selectionStart
+  
+  // 查找 @ 符号
+  const atIndex = text.lastIndexOf('@', cursorPos - 1)
+  
+  if (atIndex !== -1) {
+    // 检查 @ 后面是否有空格，如果有空格则不显示列表
+    const afterAt = text.substring(atIndex + 1, cursorPos)
+    if (!afterAt.includes(' ') && !afterAt.includes('\n')) {
+      mentionStartPos.value = atIndex
+      mentionSearchText.value = afterAt
+      // 确保有智能体数据
+      if (meetingStatus.value.agents && meetingStatus.value.agents.length > 0) {
+        updateMentionListPosition()
+        showMentionList.value = true
+        mentionListIndex.value = 0
+      }
+      return
+    }
+  }
+  
+  showMentionList.value = false
+  mentionStartPos.value = -1
+}
+
+// 更新提及列表位置
+const updateMentionListPosition = () => {
+  if (!chatInput.value || !inputWrapper.value) return
+  
+  nextTick(() => {
+    const inputRect = chatInput.value.getBoundingClientRect()
+    const wrapperRect = inputWrapper.value.getBoundingClientRect()
+    
+    mentionListPosition.value = {
+      top: wrapperRect.top - 210, // 在输入框上方显示
+      left: wrapperRect.left
+    }
+  })
+}
+
+// 处理输入框按键
+const handleInputKeyup = (event) => {
+  if (event.key === 'Enter' && !showMentionList.value) {
+    addIntervention()
+  }
+}
+
+const handleInputKeydown = (event) => {
+  if (showMentionList.value) {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      mentionListIndex.value = Math.min(mentionListIndex.value + 1, filteredMentionAgents.value.length - 1)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      mentionListIndex.value = Math.max(mentionListIndex.value - 1, 0)
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      if (filteredMentionAgents.value[mentionListIndex.value]) {
+        selectMentionAgent(filteredMentionAgents.value[mentionListIndex.value])
+      }
+    } else if (event.key === 'Escape') {
+      showMentionList.value = false
+    }
+  }
+}
+
+// 选择提及的智能体
+const selectMentionAgent = (agent) => {
+  if (!chatInput.value || mentionStartPos.value === -1) return
+  
+  const text = interventionText.value
+  const beforeAt = text.substring(0, mentionStartPos.value)
+  const afterCursor = text.substring(chatInput.value.selectionStart)
+  
+  // 替换 @ 后面的内容为智能体名称
+  interventionText.value = beforeAt + '@' + agent.name + ' ' + afterCursor
+  
+  // 设置光标位置
+  nextTick(() => {
+    const newPos = mentionStartPos.value + agent.name.length + 2
+    chatInput.value.setSelectionRange(newPos, newPos)
+    chatInput.value.focus()
+  })
+  
+  showMentionList.value = false
+  mentionStartPos.value = -1
 }
 
 const loadProviders = async () => {
@@ -948,7 +1367,15 @@ const loadProviders = async () => {
 
 const loadAvailableRoles = async () => {
   try {
-    const response = await fetch(`${API_BASE}/available-roles`)
+    // 从本地存储加载自定义角色
+    const savedCustomRoles = localStorage.getItem('customRoles')
+    if (savedCustomRoles) {
+      customRoles.value = JSON.parse(savedCustomRoles)
+    }
+    
+    // 将自定义角色作为查询参数传递
+    const customRolesParam = encodeURIComponent(JSON.stringify(customRoles.value))
+    const response = await fetch(`${API_BASE}/available-roles?customRoles=${customRolesParam}`)
     const data = await response.json()
     if (data.success && data.roles) {
       availableRoles.value = data.roles
@@ -956,6 +1383,44 @@ const loadAvailableRoles = async () => {
   } catch (error) {
     console.error('Load roles error:', error)
   }
+}
+
+// 创建自定义角色
+const createCustomRole = () => {
+  if (!customRoleForm.role || !customRoleForm.name || !customRoleForm.prompt) {
+    alert('请填写角色标识、名称和提示词')
+    return
+  }
+  
+  // 检查角色标识是否已存在
+  if (customRoles.value.some(r => r.role === customRoleForm.role) || 
+      availableRoles.value.some(r => r.role === customRoleForm.role && !r.isCustom)) {
+    alert('该角色标识已存在')
+    return
+  }
+  
+  const newCustomRole = {
+    role: customRoleForm.role,
+    name: customRoleForm.name,
+    description: customRoleForm.description || '',
+    prompt: customRoleForm.prompt,
+    isCustom: true
+  }
+  
+  customRoles.value.push(newCustomRole)
+  localStorage.setItem('customRoles', JSON.stringify(customRoles.value))
+  
+  // 重新加载角色列表
+  loadAvailableRoles()
+  
+  // 重置表单
+  customRoleForm.role = ''
+  customRoleForm.name = ''
+  customRoleForm.description = ''
+  customRoleForm.prompt = ''
+  showCreateCustomRole.value = false
+  
+  alert('自定义角色创建成功！')
 }
 
 const isRoleAlreadyAdded = (role) => {
@@ -976,14 +1441,26 @@ const addAgentToMeeting = async () => {
 
   loading.value = true
   try {
+    // 查找选中的角色信息（包括自定义角色）
+    const selectedRole = availableRoles.value.find(r => r.role === newAgentForm.role)
+    
+    const requestBody = {
+      role: newAgentForm.role,
+      provider: newAgentForm.provider,
+      name: newAgentForm.name || undefined
+    }
+    
+    // 如果是自定义角色，添加自定义提示词等信息
+    if (selectedRole && selectedRole.isCustom) {
+      requestBody.customPrompt = selectedRole.prompt
+      requestBody.roleName = selectedRole.name
+      requestBody.roleDescription = selectedRole.description
+    }
+    
     const response = await fetch(`${API_BASE}/${currentMeeting.value.id}/add-agent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        role: newAgentForm.role,
-        provider: newAgentForm.provider,
-        name: newAgentForm.name || undefined
-      })
+      body: JSON.stringify(requestBody)
     })
 
     const data = await response.json()
@@ -1008,9 +1485,20 @@ const addAgentToMeeting = async () => {
   }
 }
 
+// 移动端检测
+const checkMobile = () => {
+  if (window.innerWidth < 768) {
+    sidebarCollapsed.value = true
+  }
+}
+
 onMounted(() => {
   loadProviders()
   loadAvailableRoles()
+  
+  // 移动端自动收起侧边栏
+  checkMobile()
+  window.addEventListener('resize', checkMobile)
 })
 
 onUnmounted(() => {
@@ -1021,6 +1509,12 @@ onUnmounted(() => {
   if (eventSource.value) {
     eventSource.value.close()
     eventSource.value = null
+  }
+  window.removeEventListener('resize', checkMobile)
+  
+  // 停止语音播报
+  if (window.speechSynthesis) {
+    window.speechSynthesis.cancel()
   }
 })
 
@@ -1056,6 +1550,50 @@ watch(currentMeeting, (newVal) => {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
+/* 侧边栏切换按钮 */
+.sidebar-toggle {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  z-index: 1000;
+  width: 40px;
+  height: 40px;
+  border: none;
+  border-radius: 8px;
+  background: white;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  transition: all 0.3s;
+}
+
+.sidebar-toggle:hover {
+  background: #f1f5f9;
+  color: #3b82f6;
+}
+
+.sidebar-toggle.collapsed {
+  left: 16px;
+}
+
+/* PC端也显示切换按钮，但位置不同 */
+@media (min-width: 768px) {
+  .sidebar-toggle {
+    position: fixed;
+    top: 16px;
+    left: 336px; /* 侧边栏宽度 + 16px */
+    z-index: 1000;
+    transition: left 0.3s ease;
+  }
+  
+  .sidebar-toggle.collapsed {
+    left: 16px;
+  }
+}
+
 /* 左侧边栏 */
 .sidebar {
   width: 320px;
@@ -1064,6 +1602,43 @@ watch(currentMeeting, (newVal) => {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  transition: transform 0.3s ease, width 0.3s ease;
+}
+
+@media (max-width: 767px) {
+  .sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    height: 100vh;
+    z-index: 999;
+    transform: translateX(0);
+    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.1);
+  }
+  
+  .sidebar.collapsed {
+    transform: translateX(-100%);
+  }
+  
+  .main-content {
+    margin-left: 0;
+  }
+}
+
+@media (min-width: 768px) {
+  .sidebar.collapsed {
+    width: 0;
+    border-right: none;
+    overflow: hidden;
+  }
+  
+  .main-content {
+    transition: margin-left 0.3s ease;
+  }
+  
+  .main-content.sidebar-collapsed {
+    margin-left: 0;
+  }
 }
 
 .sidebar-header {
@@ -1193,6 +1768,53 @@ watch(currentMeeting, (newVal) => {
 .recorder-status {
   font-size: 12px;
   color: #64748b;
+}
+
+.conclusion-display {
+  margin-top: 16px;
+  padding: 12px;
+  background: #f8fafc;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.conclusion-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+  margin-bottom: 8px;
+}
+
+.conclusion-content {
+  font-size: 12px;
+  color: #334155;
+  line-height: 1.6;
+}
+
+.conclusion-content :deep(h1),
+.conclusion-content :deep(h2),
+.conclusion-content :deep(h3) {
+  font-size: 14px;
+  font-weight: 600;
+  margin-top: 12px;
+  margin-bottom: 6px;
+  color: #1e293b;
+}
+
+.conclusion-content :deep(p) {
+  margin: 6px 0;
+}
+
+.conclusion-content :deep(ul),
+.conclusion-content :deep(ol) {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.conclusion-content :deep(li) {
+  margin: 4px 0;
 }
 
 .participants-list {
@@ -1373,6 +1995,21 @@ watch(currentMeeting, (newVal) => {
   animation: slide-in 0.3s ease-out;
 }
 
+.message-item.message-user {
+  flex-direction: row;
+  justify-content: flex-end;
+}
+
+.message-item.message-user .message-avatar {
+  order: 2;
+  margin-left: 12px;
+  margin-right: 0;
+}
+
+.message-item.message-user .message-content {
+  order: 1;
+}
+
 .message-item.streaming {
   opacity: 0.9;
 }
@@ -1391,6 +2028,10 @@ watch(currentMeeting, (newVal) => {
   flex-shrink: 0;
 }
 
+.message-avatar-user {
+  background: #10b981 !important;
+}
+
 .message-item.system .message-avatar {
   background: #94a3b8;
 }
@@ -1402,6 +2043,17 @@ watch(currentMeeting, (newVal) => {
 .message-content {
   flex: 1;
   min-width: 0;
+  max-width: 70%;
+}
+
+.message-content-user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.message-content-user .message-header {
+  flex-direction: row-reverse;
 }
 
 .message-header {
@@ -1427,6 +2079,93 @@ watch(currentMeeting, (newVal) => {
   color: #334155;
   line-height: 1.6;
   white-space: pre-wrap;
+  background: #f1f5f9;
+  padding: 10px 14px;
+  border-radius: 12px;
+  word-wrap: break-word;
+}
+
+.message-content-user .message-text {
+  background: #10b981;
+  color: white;
+}
+
+.message-text :deep(h1),
+.message-text :deep(h2),
+.message-text :deep(h3),
+.message-text :deep(h4),
+.message-text :deep(h5),
+.message-text :deep(h6) {
+  margin-top: 0.5em;
+  margin-bottom: 0.5em;
+  font-weight: 600;
+}
+
+.message-text :deep(p) {
+  margin: 0.5em 0;
+}
+
+.message-text :deep(ul),
+.message-text :deep(ol) {
+  margin: 0.5em 0;
+  padding-left: 1.5em;
+}
+
+.message-text :deep(li) {
+  margin: 0.25em 0;
+}
+
+.message-text :deep(code) {
+  background: rgba(0, 0, 0, 0.1);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: 'Courier New', monospace;
+  font-size: 0.9em;
+}
+
+.message-content-user .message-text :deep(code) {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.message-text :deep(pre) {
+  background: rgba(0, 0, 0, 0.05);
+  padding: 12px;
+  border-radius: 6px;
+  overflow-x: auto;
+  margin: 0.5em 0;
+}
+
+.message-content-user .message-text :deep(pre) {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.message-text :deep(blockquote) {
+  border-left: 3px solid #3b82f6;
+  padding-left: 12px;
+  margin: 0.5em 0;
+  color: #64748b;
+  font-style: italic;
+}
+
+.message-content-user .message-text :deep(blockquote) {
+  border-left-color: rgba(255, 255, 255, 0.5);
+}
+
+.message-text :deep(a) {
+  color: #3b82f6;
+  text-decoration: underline;
+}
+
+.message-content-user .message-text :deep(a) {
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.message-text :deep(strong) {
+  font-weight: 600;
+}
+
+.message-text :deep(em) {
+  font-style: italic;
 }
 
 .streaming-text {
@@ -1469,12 +2208,145 @@ watch(currentMeeting, (newVal) => {
   padding: 20px 24px;
   border-top: 1px solid #e2e8f0;
   background: #f8fafc;
+  position: relative;
 }
 
 .input-wrapper {
   display: flex;
   gap: 8px;
   margin-bottom: 16px;
+  position: relative;
+}
+
+.mention-list {
+  position: fixed;
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  max-height: 200px;
+  overflow-y: auto;
+  z-index: 9999;
+  min-width: 300px;
+  max-width: 400px;
+}
+
+.mention-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.mention-item:hover,
+.mention-item.active {
+  background: #f1f5f9;
+}
+
+.mention-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #3b82f6;
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.mention-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.mention-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.mention-role {
+  font-size: 12px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.agents-quick-actions {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.agents-quick-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  margin-bottom: 8px;
+}
+
+.agents-quick-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-quick-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  background: white;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-size: 12px;
+  color: #334155;
+}
+
+.agent-quick-btn:hover:not(:disabled) {
+  border-color: #3b82f6;
+  background: #eff6ff;
+  color: #3b82f6;
+}
+
+.agent-quick-btn.active {
+  border-color: #3b82f6;
+  background: #3b82f6;
+  color: white;
+}
+
+.agent-quick-btn.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.agent-quick-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #3b82f6;
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.agent-quick-btn.active .agent-quick-avatar {
+  background: white;
+  color: #3b82f6;
+}
+
+.agent-quick-name {
+  white-space: nowrap;
 }
 
 .chat-input {
@@ -1653,19 +2525,63 @@ watch(currentMeeting, (newVal) => {
 /* 创建会议界面 */
 .create-meeting-view {
   width: 100%;
+  min-height: 100vh;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   background: #f8fafc;
+  padding: 20px;
+  box-sizing: border-box;
+  overflow-y: auto;
 }
 
 .create-container {
   width: 100%;
-  max-width: 600px;
+  max-width: 800px;
   padding: 40px;
   background: white;
   border-radius: 12px;
   box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
+  margin-top: 20px;
+  margin-bottom: 20px;
+  box-sizing: border-box;
+}
+
+.template-section {
+  margin-bottom: 32px;
+  padding: 20px;
+  background: #f8fafc;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+}
+
+.template-section .section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1e293b;
+  margin-bottom: 12px;
+}
+
+.template-section .template-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.template-section .template-item {
+  padding: 16px;
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.template-section .template-item:hover {
+  border-color: #3b82f6;
+  background: #eff6ff;
+  transform: translateY(-2px);
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
 }
 
 .create-header {
@@ -1717,6 +2633,32 @@ watch(currentMeeting, (newVal) => {
 .form-group textarea:focus {
   outline: none;
   border-color: #3b82f6;
+}
+
+.form-group textarea {
+  resize: vertical;
+}
+
+.form-hint {
+  display: block;
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 4px;
+}
+
+.btn-create-role {
+  padding: 4px 12px;
+  border: 1px solid #3b82f6;
+  border-radius: 4px;
+  background: white;
+  color: #3b82f6;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-create-role:hover {
+  background: #eff6ff;
 }
 
 .agents-selection {

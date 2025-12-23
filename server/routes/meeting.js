@@ -339,7 +339,7 @@ router.get('/:meetingId/history', async (req, res) => {
 router.post('/:meetingId/add-agent', async (req, res) => {
   try {
     const { meetingId } = req.params;
-    const { role, provider, name } = req.body;
+    const { role, provider, name, customPrompt, roleName, roleDescription } = req.body;
     
     if (!role) {
       return res.status(400).json({ success: false, error: '缺少智能体角色' });
@@ -348,7 +348,10 @@ router.post('/:meetingId/add-agent', async (req, res) => {
     const agent = await meetingManager.addAgent(meetingId, {
       role,
       provider: provider || 'deepseek',
-      name
+      name,
+      customPrompt, // 自定义角色的提示词
+      roleName, // 自定义角色的显示名称
+      roleDescription // 自定义角色的描述
     });
     
     res.json({ success: true, agent });
@@ -360,14 +363,19 @@ router.post('/:meetingId/add-agent', async (req, res) => {
 // 获取可用的智能体角色列表
 router.get('/available-roles', (req, res) => {
   try {
-    const roles = [
-      { role: 'technical', name: '技术专家', description: '评估技术可行性和工程实现' },
-      { role: 'business', name: '业务专家', description: '分析商业价值和市场策略' },
-      { role: 'opponent', name: '反对者', description: '提出质疑和挑战观点' },
-      { role: 'innovator', name: '创新者', description: '提出创新想法和解决方案' },
-      { role: 'risk', name: '风险官', description: '识别和评估风险' }
+    const defaultRoles = [
+      { role: 'technical', name: '技术专家', description: '评估技术可行性和工程实现', isCustom: false },
+      { role: 'business', name: '业务专家', description: '分析商业价值和市场策略', isCustom: false },
+      { role: 'opponent', name: '反对者', description: '提出质疑和挑战观点', isCustom: false },
+      { role: 'innovator', name: '创新者', description: '提出创新想法和解决方案', isCustom: false },
+      { role: 'risk', name: '风险官', description: '识别和评估风险', isCustom: false }
     ];
-    res.json({ success: true, roles });
+    
+    // 从请求中获取自定义角色（前端通过查询参数传递）
+    const customRoles = req.query.customRoles ? JSON.parse(decodeURIComponent(req.query.customRoles)) : [];
+    
+    const allRoles = [...defaultRoles, ...customRoles];
+    res.json({ success: true, roles: allRoles });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }

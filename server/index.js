@@ -31,8 +31,20 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', message: 'Multi-Agent Meeting System API' });
 });
 
-// 会议相关路由
+// 会议相关路由（必须在静态文件之前）
 app.use('/api/meeting', meetingRouter);
+
+// 在生产环境中提供前端静态文件
+// 注意：静态文件路由应该在 API 路由之后，避免冲突
+if (process.env.NODE_ENV === 'production') {
+  app.use(express.static('./dist', { index: 'index.html' }));
+  // SPA 路由支持：所有非 API 请求返回 index.html
+  app.get('*', (req, res) => {
+    if (!req.path.startsWith('/api') && !req.path.startsWith('/ws')) {
+      res.sendFile('index.html', { root: './dist' });
+    }
+  });
+}
 
 // 设置 WebSocket 服务器到路由
 setWebSocketServer(wss);
